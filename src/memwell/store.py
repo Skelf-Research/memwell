@@ -385,6 +385,12 @@ class Store:
             )
         return self.root / name
 
+    def _existing_path(self, name: str) -> Path:
+        try:
+            return self._path(name)
+        except MemwellError:
+            raise NotFound(f"Collection {name!r} not found") from None
+
     def create(self, name: str, description: str = "") -> Collection:
         path = self._path(name)
         with self._lock:
@@ -404,7 +410,7 @@ class Store:
             return collection
 
     def get(self, name: str) -> Collection:
-        path = self._path(name)
+        path = self._existing_path(name)
         with self._lock:
             if name in self._collections:
                 return self._collections[name]
@@ -427,7 +433,7 @@ class Store:
         return sorted(p.name for p in self.root.iterdir() if (p / "collection.json").exists())
 
     def delete(self, name: str) -> None:
-        path = self._path(name)
+        path = self._existing_path(name)
         with self._lock:
             if not (path / "collection.json").exists():
                 raise NotFound(f"Collection {name!r} not found")

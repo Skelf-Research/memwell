@@ -69,6 +69,11 @@ def test_validation_errors(client):
     assert client.post("/v1/collections", json={"name": "bad name"}).status_code == 400
 
 
+def test_invalid_collection_name_lookup_is_not_found(client):
+    assert client.get("/v1/collections/bad%20name").status_code == 404
+    assert client.delete("/v1/collections/bad%20name").status_code == 404
+
+
 def test_api_key(tmp_path):
     app = create_app(Settings(data_dir=str(tmp_path), api_key="s3cret"), embedder=HashEmbedder(32))
     with TestClient(app) as c:

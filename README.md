@@ -109,6 +109,7 @@ collection; memwell refuses to mix vectors from different models.
 Interactive OpenAPI docs are served at `/docs` while the server runs.
 
 Filters are exact matches on top-level metadata keys (plus `document_id`), combined with AND.
+Invalid collection names are rejected with 400 on `POST /v1/collections` and return 404 on lookups and deletes.
 
 ## How it works
 

@@ -1,5 +1,8 @@
 # memwell
 
+[![CI](https://github.com/Skelf-Research/memwell/actions/workflows/ci.yml/badge.svg)](https://github.com/Skelf-Research/memwell/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/Skelf-Research/memwell)](LICENSE)
+
 memwell is a small, self-hosted memory store for AI agents. You send it text (facts, chat
 turns, notes, document chunks) and later search it by meaning, by keyword, or both. It runs
 as one process with an HTTP API and keeps everything on local disk.

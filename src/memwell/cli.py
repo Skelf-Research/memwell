@@ -122,7 +122,10 @@ def main(argv: list[str] | None = None) -> None:
 
         if args.data_dir:
             os.environ["MEMWELL_DATA_DIR"] = args.data_dir
-        settings = Settings.from_env()
+        try:
+            settings = Settings.from_env()
+        except ValueError as exc:
+            parser.error(str(exc))
         uvicorn.run(
             create_app(settings),
             host=args.host or settings.host,
@@ -141,7 +144,10 @@ def main(argv: list[str] | None = None) -> None:
 
         from memwell.config import Settings
 
-        settings = Settings.from_env()
+        try:
+            settings = Settings.from_env()
+        except ValueError as exc:
+            parser.error(str(exc))
         if args.data_dir:
             settings.data_dir = args.data_dir
         url = args.url or (None if args.data_dir else (os.environ.get("MEMWELL_URL") or None))

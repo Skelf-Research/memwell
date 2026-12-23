@@ -1,8 +1,11 @@
+import json
+
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from memwell.config import Settings
-from memwell.embeddings import HashEmbedder
+from memwell.embeddings import HashEmbedder, OpenAICompatibleEmbedder
 from memwell.server import create_app
 
 
@@ -84,3 +87,56 @@ def test_api_key(tmp_path):
         )
         ok = c.get("/v1/collections", headers={"Authorization": "Bearer s3cret"})
         assert ok.status_code == 200
+
+
+def _embedding_app(tmp_path, handler, api_key="sk-secret-key"):
+    embedder = OpenAICompatibleEmbedder(
+        model="test-embed",
+        base_url="http://embed.local/v1",
+        api_key=api_key,
+        transport=httpx.MockTransport(handler),
+    )
+    return create_app(Settings(data_dir=str(tmp_path)), embedder=embedder)
+
+
+def test_embedding_api_error_returns_502(tmp_path):
+    state = {"fail": False}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if state["fail"]:
+            return httpx.Response(503, json={"error": "overloaded"})
+        n = len(json.loads(request.content)["input"])
+        return httpx.Response(
+            200, json={"data": [{"index": i, "embedding": [1.0, 0.0, 0.5]} for i in range(n)]}
+        )
+
+    with TestClient(_embedding_app(tmp_path, handler)) as client:
+        assert client.post("/v1/collections", json={"name": "b"}).status_code == 201
+        assert (
+            client.post("/v1/collections/b/memories", json={"items": [{"text": "x"}]}).status_code
+            == 201
+        )
+
+        state["fail"] = True
+        for path, body in [
+            ("/v1/collections/b/search", {"query": "x"}),
+            ("/v1/collections/b/memories", {"items": [{"text": "y"}]}),
+        ]:
+            r = client.post(path, json=body)
+            assert r.status_code == 502
+            detail = r.json()["detail"]
+            assert detail == "Embedding request failed: 503 from http://embed.local/v1/embeddings"
+            assert "sk-secret-key" not in detail
+
+
+def test_unreachable_embedding_api_returns_502(tmp_path):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    with TestClient(_embedding_app(tmp_path, handler)) as client:
+        r = client.post("/v1/collections", json={"name": "b"})
+        assert r.status_code == 502
+        detail = r.json()["detail"]
+        assert detail.startswith("Could not reach the embeddings API at http://embed.local/v1: ")
+        assert "connection refused" in detail
+        assert "sk-secret-key" not in detail

@@ -36,6 +36,12 @@ class NotFound(MemwellError):
     status_code = 404
 
 
+class EmbedderError(MemwellError):
+    """The embeddings API failed or could not be reached."""
+
+    status_code = 502
+
+
 class Conflict(MemwellError):
     status_code = 409
 

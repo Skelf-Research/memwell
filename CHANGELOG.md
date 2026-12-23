@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A short response from the embeddings API raises a clear error instead of an empty AssertionError (#27).
+
 - Filtered vector searches widen the candidate set when the first candidates miss matching
   memories (#11).
 - Invalid collection names return 404 on lookup and delete (#5).

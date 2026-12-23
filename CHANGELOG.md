@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `document_id` is reserved and rejected as a metadata key, so filters on it are never ambiguous (#28).
+
 ### Added
 
 - Self-hosted memory store with an HTTP API and on-disk storage.

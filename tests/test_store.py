@@ -293,3 +293,27 @@ def test_selective_filter_widening_past_sqlite_variable_batch(tmp_path):
         assert {r["id"] for r in results} == {m.id for m in needles}
     finally:
         s.close()
+
+
+@pytest.mark.parametrize("value", ["d", None, ""])
+def test_add_rejects_reserved_metadata_without_partial_writes(store, value):
+    c = store.create("m")
+    with pytest.raises(MemwellError, match="'document_id' is reserved"):
+        c.add(
+            [
+                {"text": "valid first item"},
+                {"text": "invalid second item", "metadata": {"document_id": value}},
+            ]
+        )
+    assert c.list()[1] == 0
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_update_rejects_reserved_metadata_without_changes(store, replace):
+    c = store.create("m")
+    memory = c.add([{"text": "hello", "metadata": {"tag": "original"}, "document_id": "d"}])[0]
+    with pytest.raises(MemwellError, match="'document_id' is reserved"):
+        c.update_metadata(memory.id, {"document_id": "other", "tag": "changed"}, replace=replace)
+    saved = c.get(memory.id)
+    assert saved.metadata == {"tag": "original"}
+    assert saved.document_id == "d"

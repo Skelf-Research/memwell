@@ -28,6 +28,56 @@ def seed(collection):
     )
 
 
+def test_create_retries_after_dimensions_failure(tmp_path):
+    class FlakyEmbedder(HashEmbedder):
+        failed = False
+
+        @property
+        def dimensions(self):
+            if not self.failed:
+                self.failed = True
+                raise RuntimeError("embedder unavailable")
+            return super().dimensions
+
+    store = Store(tmp_path, FlakyEmbedder())
+    try:
+        with pytest.raises(RuntimeError, match="embedder unavailable"):
+            store.create("a")
+        assert store.list() == []
+        assert not (store.root / "a").exists()
+        assert store.create("a").name == "a"
+    finally:
+        store.close()
+
+
+def test_create_recovers_empty_directory(store):
+    (store.root / "a").mkdir()
+    assert store.create("a").name == "a"
+    assert store.list() == ["a"]
+
+
+def test_create_preserves_orphaned_data(store):
+    path = store.root / "a"
+    path.mkdir()
+    (path / "memories.db").write_bytes(b"old data")
+    assert store.create("a").name == "a"
+    assert store.list() == ["a"]
+    (backup,) = store.root.glob(".orphan-a-*")
+    assert (backup / "memories.db").read_bytes() == b"old data"
+
+
+def test_create_rolls_back_failed_initialization(store, monkeypatch):
+    def fail(*args):
+        raise RuntimeError("initialization failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("memwell.store.Collection", fail)
+        with pytest.raises(RuntimeError, match="initialization failed"):
+            store.create("a")
+    assert not (store.root / "a").exists()
+    assert store.create("a").name == "a"
+
+
 def test_create_list_delete_collection(store):
     store.create("notes", "my notes")
     assert store.list() == ["notes"]

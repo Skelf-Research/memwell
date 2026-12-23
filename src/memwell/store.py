@@ -15,6 +15,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import numpy as np
 from usearch.index import Index
@@ -419,9 +420,9 @@ class Store:
     def create(self, name: str, description: str = "") -> Collection:
         path = self._path(name)
         with self._lock:
-            if path.exists():
+            orphan = path.is_dir()
+            if path.is_symlink() or (path / "collection.json").exists() or path.is_file():
                 raise Conflict(f"Collection {name!r} already exists")
-            path.mkdir(parents=True)
             meta = {
                 "name": name,
                 "description": description,
@@ -429,8 +430,21 @@ class Store:
                 "dimensions": self.embedder.dimensions,
                 "created_at": time.time(),
             }
-            (path / "collection.json").write_text(json.dumps(meta, indent=2))
-            collection = Collection(path, name, self.embedder)
+            if orphan:
+                if (path / "collection.json").exists():
+                    raise Conflict(f"Collection {name!r} already exists")
+                if any(path.iterdir()):
+                    # Preserve orphaned data without opening it as a new collection.
+                    path.rename(self.root / f".orphan-{name}-{uuid4().hex}")
+                else:
+                    path.rmdir()
+            path.mkdir(parents=True)
+            try:
+                (path / "collection.json").write_text(json.dumps(meta, indent=2))
+                collection = Collection(path, name, self.embedder)
+            except Exception:
+                shutil.rmtree(path)
+                raise
             self._collections[name] = collection
             return collection
 

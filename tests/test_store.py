@@ -28,6 +28,56 @@ def seed(collection):
     )
 
 
+def test_create_retries_after_dimensions_failure(tmp_path):
+    class FlakyEmbedder(HashEmbedder):
+        failed = False
+
+        @property
+        def dimensions(self):
+            if not self.failed:
+                self.failed = True
+                raise RuntimeError("embedder unavailable")
+            return super().dimensions
+
+    store = Store(tmp_path, FlakyEmbedder())
+    try:
+        with pytest.raises(RuntimeError, match="embedder unavailable"):
+            store.create("a")
+        assert store.list() == []
+        assert not (store.root / "a").exists()
+        assert store.create("a").name == "a"
+    finally:
+        store.close()
+
+
+def test_create_recovers_empty_directory(store):
+    (store.root / "a").mkdir()
+    assert store.create("a").name == "a"
+    assert store.list() == ["a"]
+
+
+def test_create_preserves_orphaned_data(store):
+    path = store.root / "a"
+    path.mkdir()
+    (path / "memories.db").write_bytes(b"old data")
+    assert store.create("a").name == "a"
+    assert store.list() == ["a"]
+    (backup,) = store.root.glob(".orphan-a-*")
+    assert (backup / "memories.db").read_bytes() == b"old data"
+
+
+def test_create_rolls_back_failed_initialization(store, monkeypatch):
+    def fail(*args):
+        raise RuntimeError("initialization failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("memwell.store.Collection", fail)
+        with pytest.raises(RuntimeError, match="initialization failed"):
+            store.create("a")
+    assert not (store.root / "a").exists()
+    assert store.create("a").name == "a"
+
+
 def test_create_list_delete_collection(store):
     store.create("notes", "my notes")
     assert store.list() == ["notes"]
@@ -52,6 +102,50 @@ def test_search_modes_find_the_right_memory(store, mode):
     results = c.search("what does alice drink? tea", k=2, mode=mode)
     assert results
     assert "tea" in results[0]["text"]
+
+
+@pytest.mark.parametrize("mode", ["vector", "hybrid"])
+def test_zero_query_vector_does_not_match_memories(store, mode):
+    collection = store.create("m")
+    collection.add([{"text": "hello world"}, {"text": "🙂🙂"}])
+
+    assert collection.search("???", mode=mode) == []
+
+
+def test_hybrid_uses_keyword_hits_when_query_vector_is_zero(store, monkeypatch):
+    collection = store.create("m")
+    collection.add([{"text": "hello world"}, {"text": "other memory"}])
+    monkeypatch.setattr(
+        collection.embedder,
+        "embed",
+        lambda texts: np.zeros((len(texts), collection.embedder.dimensions), dtype=np.float32),
+    )
+
+    results = collection.search("hello", mode="hybrid")
+    assert [hit["text"] for hit in results] == ["hello world"]
+    assert set(results[0]["scores"]) == {"keyword"}
+
+
+def test_search_minimum_vector_score_keeps_keyword_matches_in_hybrid(store):
+    collection = store.create("minimum-score")
+    exact, keyword, unrelated = collection.add(
+        [{"text": "tea"}, {"text": "tea orchard ginger citrus pear tonic"}, {"text": "volcano"}]
+    )
+
+    unfiltered = collection.search("tea", mode="vector")
+    assert {hit["id"] for hit in unfiltered} == {exact.id, keyword.id, unrelated.id}
+
+    vector = collection.search("tea", mode="vector", min_score=0.9)
+    assert [hit["id"] for hit in vector] == [exact.id]
+
+    hybrid = collection.search("tea", mode="hybrid", min_score=0.9)
+    assert {hit["id"] for hit in hybrid} == {exact.id, keyword.id}
+    keyword_hit = next(hit for hit in hybrid if hit["id"] == keyword.id)
+    assert keyword_hit["scores"]["vector"] < 0.9
+    assert "keyword" in keyword_hit["scores"]
+    assert collection.search("tea", mode="keyword", min_score=0.9) == collection.search(
+        "tea", mode="keyword"
+    )
 
 
 def test_filters(store):

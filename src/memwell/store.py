@@ -15,6 +15,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import numpy as np
 from usearch.index import Index
@@ -34,6 +35,12 @@ class MemwellError(Exception):
 
 class NotFound(MemwellError):
     status_code = 404
+
+
+class EmbedderError(MemwellError):
+    """The embeddings API failed or could not be reached."""
+
+    status_code = 502
 
 
 class Conflict(MemwellError):
@@ -289,7 +296,8 @@ class Collection:
         self, vector: np.ndarray, k: int, filters: dict[str, Any]
     ) -> list[tuple[int, float]]:
         total = len(self._index)
-        if total == 0 or k <= 0:
+        # Cosine similarity is undefined for an all-zero query embedding.
+        if total == 0 or k <= 0 or not np.any(vector):
             return []
         if not filters:
             matches = self._index.search(vector, min(total, k))
@@ -350,12 +358,20 @@ class Collection:
         return [(r[0], -float(r[1])) for r in rows]
 
     def search(
-        self, query: str, k: int = 10, mode: str = "hybrid", filters: dict[str, Any] | None = None
+        self,
+        query: str,
+        k: int = 10,
+        mode: str = "hybrid",
+        filters: dict[str, Any] | None = None,
+        *,
+        min_score: float | None = None,
     ) -> list[dict[str, Any]]:
         if mode not in SEARCH_MODES:
             raise MemwellError(f"mode must be one of {', '.join(SEARCH_MODES)}")
         if not query.strip():
             raise MemwellError("query must not be empty")
+        if min_score is not None and not -1 <= min_score <= 1:
+            raise MemwellError("min_score must be between -1 and 1")
         k = max(1, min(int(k), 1000))
         filters = _validate_filter(filters)
         vector = None
@@ -363,10 +379,16 @@ class Collection:
             # Embed outside the lock: remote embedders can be slow.
             vector = self.embedder.embed([query])[0].astype(np.float32)
         with self._lock:
-            return self._search_locked(query, vector, k, mode, filters)
+            return self._search_locked(query, vector, k, mode, filters, min_score)
 
     def _search_locked(
-        self, query: str, vector: np.ndarray | None, k: int, mode: str, filters: dict[str, Any]
+        self,
+        query: str,
+        vector: np.ndarray | None,
+        k: int,
+        mode: str,
+        filters: dict[str, Any],
+        min_score: float | None,
     ) -> list[dict[str, Any]]:
         if mode == "vector":
             scored = [(i, s, {"vector": s}) for i, s in self._vector_hits(vector, k, filters)]
@@ -384,11 +406,18 @@ class Collection:
                 entry = fused.setdefault(i, {"rrf": 0.0})
                 entry["rrf"] += 1.0 / (RRF_K + rank + 1)
                 entry["keyword"] = s
-            ordered = sorted(fused.items(), key=lambda kv: kv[1]["rrf"], reverse=True)[:k]
+            ordered = sorted(fused.items(), key=lambda kv: kv[1]["rrf"], reverse=True)
             scored = [(i, parts.pop("rrf"), parts) for i, parts in ordered]
 
+        if min_score is not None:
+            scored = [
+                (memory_id, score, parts)
+                for memory_id, score, parts in scored
+                if "keyword" in parts or parts["vector"] >= min_score
+            ]
+
         results = []
-        for memory_id, score, parts in scored:
+        for memory_id, score, parts in scored[:k]:
             try:
                 memory = self.get(memory_id)
             except NotFound:
@@ -426,9 +455,9 @@ class Store:
     def create(self, name: str, description: str = "") -> Collection:
         path = self._path(name)
         with self._lock:
-            if path.exists():
+            orphan = path.is_dir()
+            if path.is_symlink() or (path / "collection.json").exists() or path.is_file():
                 raise Conflict(f"Collection {name!r} already exists")
-            path.mkdir(parents=True)
             meta = {
                 "name": name,
                 "description": description,
@@ -436,8 +465,21 @@ class Store:
                 "dimensions": self.embedder.dimensions,
                 "created_at": time.time(),
             }
-            (path / "collection.json").write_text(json.dumps(meta, indent=2))
-            collection = Collection(path, name, self.embedder)
+            if orphan:
+                if (path / "collection.json").exists():
+                    raise Conflict(f"Collection {name!r} already exists")
+                if any(path.iterdir()):
+                    # Preserve orphaned data without opening it as a new collection.
+                    path.rename(self.root / f".orphan-{name}-{uuid4().hex}")
+                else:
+                    path.rmdir()
+            path.mkdir(parents=True)
+            try:
+                (path / "collection.json").write_text(json.dumps(meta, indent=2))
+                collection = Collection(path, name, self.embedder)
+            except Exception:
+                shutil.rmtree(path)
+                raise
             self._collections[name] = collection
             return collection
 
@@ -463,6 +505,29 @@ class Store:
 
     def list(self) -> list[str]:
         return sorted(p.name for p in self.root.iterdir() if (p / "collection.json").exists())
+
+    def describe(self, name: str) -> dict[str, Any]:
+        """Describe a collection even if the configured embedder cannot open it."""
+        try:
+            return self.get(name).info()
+        except Conflict:
+            path = self._existing_path(name)
+            try:
+                meta = json.loads((path / "collection.json").read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                raise NotFound(f"Collection {name!r} not found") from None
+            return {
+                "name": name,
+                "description": meta.get("description", ""),
+                "embedder": meta["embedder"],
+                "dimensions": meta["dimensions"],
+                "count": None,
+                "created_at": meta["created_at"],
+                "usable": False,
+            }
+
+    def list_info(self) -> list[dict[str, Any]]:
+        return [self.describe(name) for name in self.list()]
 
     def delete(self, name: str) -> None:
         path = self._existing_path(name)

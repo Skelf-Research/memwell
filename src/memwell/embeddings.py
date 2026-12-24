@@ -107,18 +107,45 @@ class OpenAICompatibleEmbedder:
             self._dimensions = int(self.embed(["dimension probe"]).shape[1])
         return self._dimensions
 
+    def _post_embeddings(self, batch: list[str]) -> httpx.Response:
+        # Imported here: memwell.store imports this module.
+        from memwell.store import EmbedderError
+
+        try:
+            response = self._client.post("/embeddings", json={"model": self.model, "input": batch})
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise EmbedderError(
+                f"Embedding request failed: {exc.response.status_code} "
+                f"from {_safe_url(exc.request.url)}"
+            ) from exc
+        except httpx.TransportError as exc:
+            raise EmbedderError(
+                f"Could not reach the embeddings API at {_safe_url(self._client.base_url)}: {exc}"
+            ) from exc
+        return response
+
     def embed(self, texts: list[str]) -> np.ndarray:
         rows: list[list[float]] = []
         for i in range(0, len(texts), self.batch_size):
             batch = texts[i : i + self.batch_size]
-            response = self._client.post("/embeddings", json={"model": self.model, "input": batch})
-            response.raise_for_status()
+            response = self._post_embeddings(batch)
             data = sorted(response.json()["data"], key=lambda d: d.get("index", 0))
+            if len(data) != len(batch):
+                raise ValueError(
+                    f"Embeddings API returned {len(data)} vectors for {len(batch)} inputs"
+                )
             rows.extend(d["embedding"] for d in data)
         array = np.asarray(rows, dtype=np.float32)
         if self._dimensions is None and len(rows):
             self._dimensions = int(array.shape[1])
         return array
+
+
+def _safe_url(url: httpx.URL) -> str:
+    """The URL without user info or query string, so no credential ends up in an error."""
+    port = f":{url.port}" if url.port else ""
+    return f"{url.scheme}://{url.host}{port}{url.path}".rstrip("/")
 
 
 def make_embedder(settings: Settings) -> Embedder:

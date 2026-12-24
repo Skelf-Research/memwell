@@ -97,7 +97,7 @@ collection; memwell refuses to mix vectors from different models.
 | Method | Path | What it does |
 | --- | --- | --- |
 | GET | `/health` | Liveness, version, embedder name (no auth). |
-| GET | `/v1/collections` | List collections. |
+| GET | `/v1/collections` | List collections. Entries built with a different embedder include `usable: false` and `count: null`. |
 | POST | `/v1/collections` | Create `{name, description?}`. |
 | GET | `/v1/collections/{name}` | Collection info and memory count. |
 | DELETE | `/v1/collections/{name}` | Delete a collection and its data. |
@@ -107,7 +107,11 @@ collection; memwell refuses to mix vectors from different models.
 | PATCH | `/v1/collections/{name}/memories/{id}` | Merge `{metadata}` (or replace with `replace: true`); `metadata.document_id` returns 400. |
 | DELETE | `/v1/collections/{name}/memories/{id}` | Delete one memory. |
 | POST | `/v1/collections/{name}/delete` | Delete by `{ids}` and/or `{filter}`, e.g. `{"filter": {"document_id": "chat-42"}}`. |
-| POST | `/v1/collections/{name}/search` | `{query, k?, mode?, filter?}`; `mode` is `vector`, `keyword` or `hybrid` (default). |
+| POST | `/v1/collections/{name}/search` | `{query, k?, mode?, filter?, min_score?}`; `mode` is `vector`, `keyword` or `hybrid` (default). |
+
+Set `min_score` between `-1` and `1` to require a minimum cosine similarity. In hybrid mode
+it removes below-threshold vector-only hits and keeps keyword matches. It has no effect in
+keyword mode. The Python `Collection.search` method accepts the same keyword argument.
 
 Interactive OpenAPI docs are served at `/docs` while the server runs.
 
@@ -115,6 +119,46 @@ Filters are exact matches on top-level metadata keys (plus `document_id`), combi
 `document_id` is reserved and rejected as a metadata key; pass it as the item's
 `document_id` field instead. Filters on `document_id` always match that field.
 Invalid collection names are rejected with 400 on `POST /v1/collections` and return 404 on lookups and deletes.
+Memory IDs in paths and bulk deletion requests must be integers from 1 through `2**63 - 1`.
+The API returns 422 for IDs outside that range.
+
+### Search results
+
+A search returns a `results` array ordered from highest to lowest `score` and a `mode` field
+showing which search was used. This is a hybrid response for the query `spare bolts` against
+a collection with one memory:
+
+```json
+{
+  "results": [
+    {
+      "id": 1,
+      "text": "The workshop keeps spare bolts in the blue drawer.",
+      "metadata": {"source": "handbook"},
+      "document_id": "workshop-guide",
+      "chunk_index": 0,
+      "created_at": 1798064899.7040458,
+      "score": 0.03278688524590164,
+      "scores": {"vector": 0.5222330689430237, "keyword": 2e-6}
+    }
+  ],
+  "mode": "hybrid"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Integer ID of the memory in this collection. |
+| `text` | Text of the matching memory chunk. |
+| `metadata` | JSON object stored with the memory. |
+| `document_id` | Document ID supplied at ingestion, or `null` if omitted. |
+| `chunk_index` | Zero-based position of the chunk within the input text. |
+| `created_at` | Creation time in Unix seconds. |
+| `score` | Cosine similarity (`1 - distance`) in `vector` mode. Sign-flipped SQLite BM25 in `keyword` mode, where higher is better and values have no fixed upper bound. Reciprocal rank fusion in `hybrid` mode, with each matching retriever contributing `1 / (60 + rank)` for its one-based rank. |
+| `scores` | Per-retriever values under `vector` and/or `keyword`. A memory returned by a single retriever has only that retriever's key, including in hybrid mode. |
+
+The scales differ by mode, so use thresholds specific to the selected mode. A first-place hit in
+both hybrid retrievers scores `2 / 61` (about 0.033).
 
 ## How it works
 
@@ -147,6 +191,21 @@ Limits to know about:
 - Filtered vector search over-fetches 10x `k` and widens (doubling up to the whole index) if
   fewer than `k` results survive, so very selective filters still return matches at the cost of
   extra work on large collections. Keyword search filters inside SQL.
+
+## Backups
+
+Stop any Memwell server using the data directory before running a backup or restore.
+Export writes one JSON object per line with `text`, `metadata`, and `document_id`.
+Use the source collection's embedder settings when exporting.
+
+```bash
+memwell export notes --data-dir ./source > notes.jsonl
+memwell import restored --data-dir ./target < notes.jsonl
+```
+
+Import creates the destination collection if needed and appends the memories. It embeds them
+with the destination's configured embedder and keeps each exported chunk as one memory.
+If you omit `--data-dir`, both commands use `MEMWELL_DATA_DIR` or `./data`.
 
 ## Use as an MCP server
 

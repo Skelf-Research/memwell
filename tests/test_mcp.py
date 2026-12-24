@@ -68,6 +68,26 @@ def test_optional_import_isolation_and_clear_error(monkeypatch, capsys):
         sys.modules.update(saved_modules)
 
 
+def test_local_list_includes_incompatible_embedder(tmp_path):
+    from memwell.mcp import create_mcp_server
+
+    old_store = Store(tmp_path, HashEmbedder(128))
+    try:
+        old = old_store.create("old", "Earlier data").info()
+    finally:
+        old_store.close()
+
+    async def list_collections():
+        server = create_mcp_server(
+            settings=Settings(data_dir=str(tmp_path)), embedder=HashEmbedder(64)
+        )
+        async with Client(server) as client:
+            reply = await client.call_tool("list_collections", {})
+            assert _result_value(reply) == [{**old, "count": None, "usable": False}]
+
+    asyncio.run(list_collections())
+
+
 def test_local_in_process_tools_annotations_and_persistence(tmp_path):
     """In-memory MCP Client exercises remember, recall, forget, list_collections, and persistence."""
     from memwell.mcp import create_mcp_server

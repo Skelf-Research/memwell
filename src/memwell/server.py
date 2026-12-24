@@ -37,6 +37,7 @@ class SearchRequest(BaseModel):
     k: int = Field(10, ge=1, le=1000)
     mode: Literal["vector", "keyword", "hybrid"] = "hybrid"
     filter: dict[str, Any] = Field(default_factory=dict)
+    min_score: float | None = Field(default=None, ge=-1, le=1)
 
 
 class MetadataUpdate(BaseModel):
@@ -87,7 +88,7 @@ def create_app(settings: Settings | None = None, embedder: Embedder | None = Non
 
     @app.get("/v1/collections", dependencies=deps)
     def list_collections(s: Store = Depends(store)) -> dict[str, Any]:
-        return {"collections": [s.get(n).info() for n in s.list()]}
+        return {"collections": s.list_info()}
 
     @app.post("/v1/collections", status_code=201, dependencies=deps)
     def create_collection(body: CollectionCreate, s: Store = Depends(store)) -> dict[str, Any]:
@@ -152,7 +153,9 @@ def create_app(settings: Settings | None = None, embedder: Embedder | None = Non
 
     @app.post("/v1/collections/{name}/search", dependencies=deps)
     def search(name: str, body: SearchRequest, s: Store = Depends(store)) -> dict[str, Any]:
-        results = s.get(name).search(body.query, k=body.k, mode=body.mode, filters=body.filter)
+        results = s.get(name).search(
+            body.query, k=body.k, mode=body.mode, filters=body.filter, min_score=body.min_score
+        )
         return {"results": results, "mode": body.mode}
 
     return app

@@ -1,8 +1,11 @@
+import json
+
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from memwell.config import Settings
-from memwell.embeddings import HashEmbedder
+from memwell.embeddings import HashEmbedder, OpenAICompatibleEmbedder
 from memwell.server import create_app
 
 
@@ -50,6 +53,48 @@ def test_full_flow(client):
     assert client.get("/v1/collections").json() == {"collections": []}
 
 
+def test_list_collections_includes_incompatible_embedder(tmp_path):
+    settings = Settings(data_dir=str(tmp_path))
+    with TestClient(create_app(settings, embedder=HashEmbedder(128))) as first:
+        legacy = first.post("/v1/collections", json={"name": "old", "description": "Earlier data"})
+        assert legacy.status_code == 201
+
+    with TestClient(create_app(settings, embedder=HashEmbedder(64))) as second:
+        active = second.post("/v1/collections", json={"name": "active"})
+        response = second.get("/v1/collections")
+        assert response.status_code == 200
+        assert response.json()["collections"] == [
+            active.json(),
+            {**legacy.json(), "count": None, "usable": False},
+        ]
+        assert second.get("/v1/collections/old").status_code == 409
+
+
+def test_list_memories_pagination(client):
+    path = "/v1/collections/paging/memories"
+    items = [
+        {"text": f"Memory {i}", "document_id": "odd" if i % 2 else "even"} for i in range(1, 8)
+    ]
+    assert client.post(path, params={"create": "true"}, json={"items": items}).status_code == 201
+
+    for params, ids, total in (
+        ({"limit": 3}, [1, 2, 3], 7),
+        ({"limit": 3, "offset": 3}, [4, 5, 6], 7),
+        ({"offset": 6}, [7], 7),
+        ({"offset": 50}, [], 7),
+        ({"document_id": "odd", "limit": 2}, [1, 3], 4),
+        ({"document_id": "odd", "limit": 2, "offset": 2}, [5, 7], 4),
+    ):
+        response = client.get(path, params=params)
+        assert response.status_code == 200, params
+        page = response.json()
+        assert [memory["id"] for memory in page["memories"]] == ids, params
+        assert page["total"] == total, params
+
+    for params in ({"limit": 0}, {"limit": 1001}, {"offset": -1}):
+        assert client.get(path, params=params).status_code == 422, params
+
+
 def test_add_with_create_flag(client):
     r = client.post("/v1/collections/new/memories?create=true", json={"items": [{"text": "hi"}]})
     assert r.status_code == 201
@@ -57,6 +102,22 @@ def test_add_with_create_flag(client):
         client.post("/v1/collections/missing/memories", json={"items": [{"text": "x"}]}).status_code
         == 404
     )
+
+
+def test_search_accepts_minimum_vector_score(client):
+    response = client.post(
+        "/v1/collections/notes/memories?create=true",
+        json={"items": [{"text": "tea"}, {"text": "volcano"}]},
+    )
+    assert response.status_code == 201
+    path = "/v1/collections/notes/search"
+    query = {"query": "tea", "mode": "vector"}
+    assert len(client.post(path, json=query).json()["results"]) == 2
+
+    response = client.post(path, json={**query, "min_score": 0.9})
+    assert response.status_code == 200
+    assert [hit["text"] for hit in response.json()["results"]] == ["tea"]
+    assert client.post(path, json={**query, "min_score": 1.1}).status_code == 422
 
 
 def test_validation_errors(client):
@@ -84,3 +145,56 @@ def test_api_key(tmp_path):
         )
         ok = c.get("/v1/collections", headers={"Authorization": "Bearer s3cret"})
         assert ok.status_code == 200
+
+
+def _embedding_app(tmp_path, handler, api_key="sk-secret-key"):
+    embedder = OpenAICompatibleEmbedder(
+        model="test-embed",
+        base_url="http://embed.local/v1",
+        api_key=api_key,
+        transport=httpx.MockTransport(handler),
+    )
+    return create_app(Settings(data_dir=str(tmp_path)), embedder=embedder)
+
+
+def test_embedding_api_error_returns_502(tmp_path):
+    state = {"fail": False}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if state["fail"]:
+            return httpx.Response(503, json={"error": "overloaded"})
+        n = len(json.loads(request.content)["input"])
+        return httpx.Response(
+            200, json={"data": [{"index": i, "embedding": [1.0, 0.0, 0.5]} for i in range(n)]}
+        )
+
+    with TestClient(_embedding_app(tmp_path, handler)) as client:
+        assert client.post("/v1/collections", json={"name": "b"}).status_code == 201
+        assert (
+            client.post("/v1/collections/b/memories", json={"items": [{"text": "x"}]}).status_code
+            == 201
+        )
+
+        state["fail"] = True
+        for path, body in [
+            ("/v1/collections/b/search", {"query": "x"}),
+            ("/v1/collections/b/memories", {"items": [{"text": "y"}]}),
+        ]:
+            r = client.post(path, json=body)
+            assert r.status_code == 502
+            detail = r.json()["detail"]
+            assert detail == "Embedding request failed: 503 from http://embed.local/v1/embeddings"
+            assert "sk-secret-key" not in detail
+
+
+def test_unreachable_embedding_api_returns_502(tmp_path):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    with TestClient(_embedding_app(tmp_path, handler)) as client:
+        r = client.post("/v1/collections", json={"name": "b"})
+        assert r.status_code == 502
+        detail = r.json()["detail"]
+        assert detail.startswith("Could not reach the embeddings API at http://embed.local/v1: ")
+        assert "connection refused" in detail
+        assert "sk-secret-key" not in detail

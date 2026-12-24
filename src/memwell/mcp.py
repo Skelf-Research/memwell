@@ -230,8 +230,7 @@ class _LocalBackend:
 
     def list_collections(self) -> list[dict[str, Any]]:
         try:
-            store = self._active()
-            return [store.get(name).info() for name in store.list()]
+            return self._active().list_info()
         except MemwellError as exc:
             raise ToolError(str(exc)) from exc
 

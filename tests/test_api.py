@@ -169,6 +169,30 @@ def test_api_key(tmp_path):
         assert ok.status_code == 200
 
 
+def test_reserved_metadata_returns_bad_request(client):
+    client.post("/v1/collections", json={"name": "c"})
+    response = client.post(
+        "/v1/collections/c/memories",
+        json={"items": [{"text": "hello", "metadata": {"document_id": "d"}}]},
+    )
+    assert response.status_code == 400
+    assert "'document_id' is reserved" in response.json()["detail"]
+    memory = client.post(
+        "/v1/collections/c/memories",
+        json={"items": [{"text": "hello", "document_id": "d", "metadata": {"tag": "ok"}}]},
+    ).json()["memories"][0]
+    for replace in (False, True):
+        response = client.patch(
+            f"/v1/collections/c/memories/{memory['id']}",
+            json={"metadata": {"document_id": "other"}, "replace": replace},
+        )
+        assert response.status_code == 400
+        assert "'document_id' is reserved" in response.json()["detail"]
+    saved = client.get(f"/v1/collections/c/memories/{memory['id']}").json()
+    assert saved["metadata"] == {"tag": "ok"}
+    assert saved["document_id"] == "d"
+
+
 def _embedding_app(tmp_path, handler, api_key="sk-secret-key"):
     embedder = OpenAICompatibleEmbedder(
         model="test-embed",

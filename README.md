@@ -101,10 +101,10 @@ collection; memwell refuses to mix vectors from different models.
 | POST | `/v1/collections` | Create `{name, description?}`. |
 | GET | `/v1/collections/{name}` | Collection info and memory count. |
 | DELETE | `/v1/collections/{name}` | Delete a collection and its data. |
-| POST | `/v1/collections/{name}/memories` | Add `{items: [{text, metadata?, document_id?}], chunk?}`. `?create=true` creates the collection if missing. |
+| POST | `/v1/collections/{name}/memories` | Add `{items: [{text, metadata?, document_id?}], chunk?}`; `metadata.document_id` returns 400. `?create=true` creates the collection if missing. |
 | GET | `/v1/collections/{name}/memories` | List, with `limit`, `offset`, `document_id`. |
 | GET | `/v1/collections/{name}/memories/{id}` | Get one memory. |
-| PATCH | `/v1/collections/{name}/memories/{id}` | Merge `{metadata}` (or replace with `replace: true`). |
+| PATCH | `/v1/collections/{name}/memories/{id}` | Merge `{metadata}` (or replace with `replace: true`); `metadata.document_id` returns 400. |
 | DELETE | `/v1/collections/{name}/memories/{id}` | Delete one memory. |
 | POST | `/v1/collections/{name}/delete` | Delete by `{ids}` and/or `{filter}`, e.g. `{"filter": {"document_id": "chat-42"}}`. |
 | POST | `/v1/collections/{name}/search` | `{query, k?, mode?, filter?, min_score?}`; `mode` is `vector`, `keyword` or `hybrid` (default). |
@@ -116,6 +116,8 @@ keyword mode. The Python `Collection.search` method accepts the same keyword arg
 Interactive OpenAPI docs are served at `/docs` while the server runs.
 
 Filters are exact matches on top-level metadata keys (plus `document_id`), combined with AND.
+`document_id` is reserved and rejected as a metadata key; pass it as the item's
+`document_id` field instead. Filters on `document_id` always match that field.
 Invalid collection names are rejected with 400 on `POST /v1/collections` and return 404 on lookups and deletes.
 Memory IDs in paths and bulk deletion requests must be integers from 1 through `2**63 - 1`.
 The API returns 422 for IDs outside that range.

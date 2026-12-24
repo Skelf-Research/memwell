@@ -47,6 +47,13 @@ class Conflict(MemwellError):
     status_code = 409
 
 
+def _validate_metadata(metadata: dict[str, Any]) -> None:
+    if not isinstance(metadata, dict):
+        raise MemwellError("'metadata' must be an object")
+    if "document_id" in metadata:
+        raise MemwellError("'document_id' is reserved; pass it as the item's document_id field")
+
+
 @dataclass
 class Memory:
     id: int
@@ -185,8 +192,7 @@ class Collection:
             if not isinstance(text, str) or not text.strip():
                 raise MemwellError("Every item needs non-empty 'text'")
             metadata = item.get("metadata") or {}
-            if not isinstance(metadata, dict):
-                raise MemwellError("'metadata' must be an object")
+            _validate_metadata(metadata)
             pieces = chunk_text(text, chunk_size, chunk_overlap) if chunk else [text]
             for i, piece in enumerate(pieces):
                 rows.append((piece, metadata, item.get("document_id"), i))
@@ -249,6 +255,7 @@ class Collection:
     def update_metadata(
         self, memory_id: int, metadata: dict[str, Any], replace: bool = False
     ) -> Memory:
+        _validate_metadata(metadata)
         with self._lock:
             memory = self.get(memory_id)
             new = dict(metadata) if replace else {**memory.metadata, **metadata}

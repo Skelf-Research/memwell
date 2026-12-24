@@ -104,6 +104,28 @@ def test_search_modes_find_the_right_memory(store, mode):
     assert "tea" in results[0]["text"]
 
 
+@pytest.mark.parametrize("mode", ["vector", "hybrid"])
+def test_zero_query_vector_does_not_match_memories(store, mode):
+    collection = store.create("m")
+    collection.add([{"text": "hello world"}, {"text": "🙂🙂"}])
+
+    assert collection.search("???", mode=mode) == []
+
+
+def test_hybrid_uses_keyword_hits_when_query_vector_is_zero(store, monkeypatch):
+    collection = store.create("m")
+    collection.add([{"text": "hello world"}, {"text": "other memory"}])
+    monkeypatch.setattr(
+        collection.embedder,
+        "embed",
+        lambda texts: np.zeros((len(texts), collection.embedder.dimensions), dtype=np.float32),
+    )
+
+    results = collection.search("hello", mode="hybrid")
+    assert [hit["text"] for hit in results] == ["hello world"]
+    assert set(results[0]["scores"]) == {"keyword"}
+
+
 def test_search_minimum_vector_score_keeps_keyword_matches_in_hybrid(store):
     collection = store.create("minimum-score")
     exact, keyword, unrelated = collection.add(

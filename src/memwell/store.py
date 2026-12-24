@@ -289,7 +289,8 @@ class Collection:
         self, vector: np.ndarray, k: int, filters: dict[str, Any]
     ) -> list[tuple[int, float]]:
         total = len(self._index)
-        if total == 0 or k <= 0:
+        # Cosine similarity is undefined for an all-zero query embedding.
+        if total == 0 or k <= 0 or not np.any(vector):
             return []
         if not filters:
             matches = self._index.search(vector, min(total, k))

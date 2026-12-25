@@ -1,5 +1,6 @@
 """Environment settings fail early with actionable diagnostics."""
 
+import builtins
 from unittest.mock import Mock
 
 import pytest
@@ -74,3 +75,35 @@ def test_cli_reports_invalid_settings(command, monkeypatch, capsys):
     assert captured.out == ""
     assert "MEMWELL_PORT" in captured.err
     assert "Traceback" not in captured.err
+
+
+@pytest.mark.parametrize("invalid", [True, False])
+def test_mcp_validates_before_missing_optional_dependency(invalid, monkeypatch, capsys):
+    real_import = builtins.__import__
+    optional_imports = []
+
+    def without_mcp(name, *args, **kwargs):
+        if name == "mcp" or name.startswith("mcp."):
+            optional_imports.append(name)
+            raise ImportError("MCP deliberately unavailable")
+        return real_import(name, *args, **kwargs)
+
+    # Force a fresh module import even when another test loaded the MCP extra.
+    import sys
+
+    monkeypatch.delitem(sys.modules, "memwell.mcp", raising=False)
+    monkeypatch.setattr(builtins, "__import__", without_mcp)
+    if invalid:
+        monkeypatch.setenv("MEMWELL_PORT", "abc")
+    with pytest.raises(SystemExit) as exc:
+        main(["mcp"])
+    assert exc.value.code == (2 if invalid else 1)
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Traceback" not in captured.err
+    if invalid:
+        assert "MEMWELL_PORT" in captured.err
+        assert optional_imports == []
+    else:
+        assert optional_imports
+        assert "pip install 'memwell[mcp]'" in captured.err

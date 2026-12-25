@@ -136,18 +136,18 @@ def main(argv: list[str] | None = None) -> None:
             parser.error("Cannot combine --url with --data-dir")
         # Never let logs write to stdout when serving MCP over stdio.
         logging.basicConfig(stream=sys.stderr, level=logging.WARNING)
-        try:
-            from memwell.mcp import create_mcp_server
-        except ImportError as exc:
-            print(str(exc), file=sys.stderr)
-            raise SystemExit(1) from exc
-
         from memwell.config import Settings
 
         try:
             settings = Settings.from_env()
         except ValueError as exc:
             parser.error(str(exc))
+        try:
+            from memwell.mcp import create_mcp_server
+        except ImportError as exc:
+            print(str(exc), file=sys.stderr)
+            raise SystemExit(1) from exc
+
         if args.data_dir:
             settings.data_dir = args.data_dir
         url = args.url or (None if args.data_dir else (os.environ.get("MEMWELL_URL") or None))

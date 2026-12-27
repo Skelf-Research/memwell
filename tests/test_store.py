@@ -159,6 +159,22 @@ def test_filters(store):
         c.search("x", filters={"bad key!": 1})
 
 
+@pytest.mark.parametrize(("flag", "number"), [(True, 1), (False, 0)])
+def test_boolean_filters_do_not_match_numbers(store, flag, number):
+    c = store.create("m")
+    c.add(
+        [
+            {"text": "flag", "metadata": {"value": flag}},
+            {"text": "number", "metadata": {"value": number}},
+        ]
+    )
+    rows, total = c.list(filters={"value": number})
+    assert total == 1
+    assert rows[0].text == "number"
+    assert c.delete(filters={"value": flag}) == 1
+    assert [row.text for row in c.list()[0]] == ["number"]
+
+
 def test_delete_and_persistence(tmp_path):
     s = Store(tmp_path, HashEmbedder(128))
     c = s.create("m")

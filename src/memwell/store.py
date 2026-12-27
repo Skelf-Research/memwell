@@ -156,7 +156,17 @@ class Collection:
             if key == "document_id":
                 clauses.append("document_id IS ?")
             else:
-                clauses.append(f"json_extract(metadata, '$.\"{key}\"') IS ?")
+                path = f'$."{key}"'
+                # SQLite extracts JSON booleans as integers. Keep their types distinct.
+                if isinstance(value, bool):
+                    clauses.append("json_type(metadata, ?) = ?")
+                    params.extend([path, "true" if value else "false"])
+                    continue
+                if isinstance(value, (int, float)):
+                    clauses.append("json_type(metadata, ?) IN ('integer', 'real')")
+                    params.append(path)
+                clauses.append("json_extract(metadata, ?) IS ?")
+                params.append(path)
             params.append(value)
         return (" AND ".join(clauses), params)
 

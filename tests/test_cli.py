@@ -58,3 +58,25 @@ def test_import_rejects_malformed_line_without_partial_restore(tmp_path, monkeyp
     assert exc.value.code == 1
     assert "Line 2" in capsys.readouterr().err
     assert not (tmp_path / "collections" / "notes").exists()
+
+
+@pytest.mark.parametrize("value", ["doc-1", None, ""])
+def test_import_rejects_reserved_metadata_document_id_before_create(
+    tmp_path, monkeypatch, capsys, value
+):
+    monkeypatch.setenv("MEMWELL_EMBEDDER", "hash")
+    payload = (
+        b'{"text":"valid"}\n'
+        + json.dumps({"text": "invalid", "metadata": {"document_id": value}}).encode("utf-8")
+        + b"\n"
+    )
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(payload)))
+
+    with pytest.raises(SystemExit) as exc:
+        main(["import", "notes", "--data-dir", str(tmp_path)])
+
+    assert exc.value.code == 1
+    err = capsys.readouterr().err
+    assert "Line 2" in err
+    assert "'document_id' is reserved" in err
+    assert not (tmp_path / "collections" / "notes").exists()

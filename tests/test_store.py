@@ -175,6 +175,19 @@ def test_boolean_filters_do_not_match_numbers(store, flag, number):
     assert [row.text for row in c.list()[0]] == ["number"]
 
 
+@pytest.mark.parametrize(("value", "text"), [([1, 2], "[1,2]"), ({"id": 1}, '{"id":1}')])
+def test_string_filter_does_not_delete_json_containers(store, value, text):
+    c = store.create("m")
+    c.add(
+        [
+            {"text": "container", "metadata": {"value": value}},
+            {"text": "string", "metadata": {"value": text}},
+        ]
+    )
+    assert c.delete(filters={"value": text}) == 1
+    assert [row.text for row in c.list()[0]] == ["container"]
+
+
 def test_delete_and_persistence(tmp_path):
     s = Store(tmp_path, HashEmbedder(128))
     c = s.create("m")

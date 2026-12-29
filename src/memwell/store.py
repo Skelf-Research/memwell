@@ -162,7 +162,11 @@ class Collection:
                     clauses.append("json_type(metadata, ?) = ?")
                     params.extend([path, "true" if value else "false"])
                     continue
-                if isinstance(value, (int, float)):
+                # JSON arrays and objects also extract as text in SQLite.
+                if isinstance(value, str):
+                    clauses.append("json_type(metadata, ?) = 'text'")
+                    params.append(path)
+                elif isinstance(value, (int, float)):
                     clauses.append("json_type(metadata, ?) IN ('integer', 'real')")
                     params.append(path)
                 clauses.append("json_extract(metadata, ?) IS ?")

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `memwell import` rejects reserved `metadata.document_id` entries while reading the backup, reporting the line number before creating the destination collection.
 - String metadata filters no longer match JSON arrays or objects with the same text, preventing unintended deletions (#44).
 - Metadata filters distinguish `true` from `1` and `false` from `0`, so deleting by a boolean leaves numeric values intact (#41).
 - `document_id` is reserved and rejected as a metadata key, so filters on it are never ambiguous (#28).

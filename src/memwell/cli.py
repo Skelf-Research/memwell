@@ -49,6 +49,11 @@ def _read_backup(source: BinaryIO) -> list[dict[str, Any]]:
             raise ValueError(f"Line {number}: expected non-empty text")
         if not isinstance(metadata, dict):
             raise ValueError(f"Line {number}: expected metadata to be a JSON object")
+        if "document_id" in metadata:
+            raise ValueError(
+                f"Line {number}: 'document_id' is reserved in metadata; "
+                "pass it as the item's document_id field"
+            )
         if document_id is not None and not isinstance(document_id, str):
             raise ValueError(f"Line {number}: expected document_id to be a string or null")
         items.append({"text": text, "metadata": metadata, "document_id": document_id})

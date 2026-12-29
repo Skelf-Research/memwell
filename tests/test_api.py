@@ -169,6 +169,27 @@ def test_api_key(tmp_path):
         assert ok.status_code == 200
 
 
+def test_all_v1_routes_require_api_key(tmp_path):
+    app = create_app(Settings(data_dir=str(tmp_path), api_key="s3cret"), embedder=HashEmbedder(32))
+    checked = 0
+    with TestClient(app) as c:
+        assert c.get("/health").status_code == 200
+        for route in app.routes:
+            if not route.path.startswith("/v1/"):
+                continue
+            path = route.path.format(name="c", memory_id=1)
+            for method in sorted(route.methods):
+                response = c.request(method, path, json={})
+                assert response.status_code == 401, (
+                    f"{method} {route.path} returned {response.status_code}"
+                )
+                checked += 1
+        assert checked > 0
+        assert (
+            c.get("/v1/collections", headers={"Authorization": "bearer s3cret"}).status_code == 200
+        )
+
+
 def test_reserved_metadata_returns_bad_request(client):
     client.post("/v1/collections", json={"name": "c"})
     response = client.post(

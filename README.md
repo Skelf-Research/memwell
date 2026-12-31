@@ -1,5 +1,7 @@
 # memwell
 
+<!-- mcp-name: io.github.Skelf-Research/memwell -->
+
 [![CI](https://github.com/Skelf-Research/memwell/actions/workflows/ci.yml/badge.svg)](https://github.com/Skelf-Research/memwell/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/Skelf-Research/memwell)](LICENSE)
 

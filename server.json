@@ -1,0 +1,57 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Skelf-Research/memwell",
+  "title": "memwell",
+  "description": "Self-hosted memory store for AI agents with vector, keyword and hybrid search over text.",
+  "repository": {
+    "url": "https://github.com/Skelf-Research/memwell",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "websiteUrl": "https://skelf-research.github.io/memwell-docs/",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "memwell",
+      "version": "0.1.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "--from",
+          "value": "memwell[mcp]"
+        }
+      ],
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "MEMWELL_DATA_DIR",
+          "description": "Directory holding local collections. Defaults to ./data. Ignored when MEMWELL_URL is set.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "MEMWELL_URL",
+          "description": "Base URL of a running memwell server. When set, collections are accessed over HTTP instead of local storage.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "MEMWELL_API_KEY",
+          "description": "API key for the remote memwell server, if it requires one.",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}
